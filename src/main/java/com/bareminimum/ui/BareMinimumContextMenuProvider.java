@@ -91,7 +91,10 @@ public final class BareMinimumContextMenuProvider implements ContextMenuItemsPro
                 boolean isSelected = (profile == activeProfile);
                 String label = profile.getName() + "  (" + profile.getShortSummary() + ")";
                 // No tooltip: tooltips render HTML and the endpoint text comes from the request.
-                JCheckBoxMenuItem profileItem = SafeRendering.plainText(new JCheckBoxMenuItem(label, isSelected));
+                // Disable HTML before Swing sees any request-derived text, even during construction.
+                JCheckBoxMenuItem profileItem = SafeRendering.plainText(new JCheckBoxMenuItem());
+                profileItem.setSelected(isSelected);
+                profileItem.setText(label);
                 profileItem.addActionListener(e -> profileStore.setActiveProfile(profile));
                 menuItems.add(profileItem);
             }

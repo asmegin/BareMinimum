@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * is painted as plain text.
  */
 class SafeRenderingTest {
-    private static final String HOSTILE = "<html><img src=\"http://attacker.example/x.png\">";
+    private static final String HOSTILE = "<html><b>Untrusted text</b>";
 
     private static Object htmlView(Component component) {
         return ((JComponent) component).getClientProperty(BasicHTML.propertyKey);

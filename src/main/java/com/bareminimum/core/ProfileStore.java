@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Central store for saved {@link MinimizationProfile}s (such as "GET - ALL 1" or "POST - COOKIES 3")
- * and the currently selected active profile used by the Repeater "Minimize Request" button.
+ * and the currently selected active profile used by the Repeater "Apply profile" button.
  */
 public final class ProfileStore {
     private final List<MinimizationProfile> profiles = new CopyOnWriteArrayList<>();

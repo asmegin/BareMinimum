@@ -16,6 +16,9 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -220,6 +223,73 @@ class DeltaDebugMinimizerTest {
         assertNotNull(result.errorMessage());
         assertEquals(0, sent.get());
         assertEquals(1, recorder.completions.size());
+        assertTrue(store.getProfiles().isEmpty());
+    }
+
+    @Test
+    void aBaselineThatViolatesTheSubstringRulesCannotProduceAProfile() {
+        config.setVerifyBaselineStability(false);
+        config.setForbiddenSubstring("true");
+        HttpRequest request = requestWithCookies(2, 1, 2);
+        MinimizationResult result = minimizer.minimize(request, FakeHttp.response(200, "{\"error\":true}"),
+                MinimizationTarget.COOKIES, r -> FakeHttp.response(200, "{\"error\":false}"),
+                new AtomicBoolean(), null);
+        assertNull(result.profile());
+        assertNotNull(result.errorMessage());
+        assertEquals(0, result.requestsSent());
+        assertTrue(store.getProfiles().isEmpty());
+    }
+
+    @Test
+    void retryWaitsForTheConfiguredDelay() {
+        config.setRequestDelayMs(100);
+        List<Long> attempts = new ArrayList<>();
+        run(requestWithCookies(2, 1, 2), MinimizationTarget.COOKIES, r -> {
+            attempts.add(System.nanoTime());
+            return null;
+        }, null);
+        assertEquals(2, attempts.size());
+        assertTrue(attempts.get(1) - attempts.get(0) >= 90_000_000L);
+    }
+
+    @Test
+    void cancellingDuringALongDelayStopsBeforeTheNextSend() throws Exception {
+        config.setRequestDelayMs(60_000);
+        AtomicBoolean cancel = new AtomicBoolean();
+        CountDownLatch started = new CountDownLatch(1);
+        FutureTask<MinimizationResult> task = new FutureTask<>(() -> minimizer.minimize(
+                requestWithCookies(2, 1, 2), null, MinimizationTarget.COOKIES, r -> {
+                    started.countDown();
+                    return OK;
+                }, cancel, null));
+        new Thread(task).start();
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            Thread.sleep(150);
+            cancel.set(true);
+            MinimizationResult result = task.get(3, TimeUnit.SECONDS);
+            assertTrue(result.cancelled());
+            assertEquals(1, result.requestsSent());
+        } finally {
+            task.cancel(true);
+        }
+    }
+
+    @Test
+    void fallbackMustStillMatchAtTheEndOfTheRun() {
+        AtomicInteger originals = new AtomicInteger();
+        MinimizationResult result = run(requestWithCookies(1, 0, 0), MinimizationTarget.COOKIES, r -> {
+            if (RequestMutator.cookieNames(r).isEmpty()) {
+                return DENIED;
+            }
+            // Baseline and stability pass. Confirmation fails, the re-check succeeds,
+            // then the original stops working during the fallback.
+            return switch (originals.incrementAndGet()) {
+                case 1, 2, 4 -> OK;
+                default -> DENIED;
+            };
+        }, null);
+        assertTrue(result.errorMessage().contains("fallback"));
         assertTrue(store.getProfiles().isEmpty());
     }
 

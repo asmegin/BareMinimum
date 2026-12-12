@@ -2,7 +2,6 @@ package com.bareminimum.core;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -48,68 +47,32 @@ public final class JsonBodyHelper {
      * Returns an empty list if the input is not a well-formed JSON object.
      */
     public static List<JsonField> parseTopLevelObject(String json) {
-        if (json == null) {
-            return Collections.emptyList();
+        Tree tree = parse(json, true);
+        if (tree == null) {
+            return List.of();
         }
-        final int n = json.length();
-        int i = skipWhitespace(json, 0, n);
-        if (i >= n || json.charAt(i) != '{') {
-            return Collections.emptyList();
+        List<JsonField> fields = new ArrayList<>(tree.nodes().size());
+        for (Node node : tree.nodes()) {
+            fields.add(new JsonField(node.path, node.rawKey, tree.rawValue(node)));
         }
-        i = skipWhitespace(json, i + 1, n);
-
-        List<JsonField> fields = new ArrayList<>();
-        if (i < n && json.charAt(i) == '}') {
-            return skipWhitespace(json, i + 1, n) == n ? fields : Collections.emptyList();
-        }
-
-        while (true) {
-            if (i >= n || json.charAt(i) != '"') {
-                return Collections.emptyList();
-            }
-            int keyEnd = findStringEnd(json, i, n);
-            if (keyEnd < 0) {
-                return Collections.emptyList();
-            }
-            String rawKey = json.substring(i + 1, keyEnd);
-
-            i = skipWhitespace(json, keyEnd + 1, n);
-            if (i >= n || json.charAt(i) != ':') {
-                return Collections.emptyList();
-            }
-            i = skipWhitespace(json, i + 1, n);
-            if (i >= n) {
-                return Collections.emptyList();
-            }
-
-            int valueEnd = findValueEnd(json, i, n);
-            if (valueEnd <= i) {
-                return Collections.emptyList();
-            }
-            fields.add(new JsonField(unescape(rawKey), rawKey, json.substring(i, valueEnd)));
-
-            i = skipWhitespace(json, valueEnd, n);
-            if (i >= n) {
-                return Collections.emptyList();
-            }
-            char c = json.charAt(i);
-            if (c == ',') {
-                i = skipWhitespace(json, i + 1, n);
-            } else if (c == '}') {
-                return skipWhitespace(json, i + 1, n) == n ? fields : Collections.emptyList();
-            } else {
-                return Collections.emptyList();
-            }
-        }
+        return fields;
     }
 
-    /**
-     * Returns the decoded top-level key names of a JSON object (empty if not a JSON object).
-     */
+    /** Returns the decoded top-level keys, or an empty set for non-objects. */
     public static Set<String> topLevelKeys(String json) {
+        Set<String> keys = objectKeys(json);
+        return keys == null ? Set.of() : keys;
+    }
+
+    /** Unlike topLevelKeys, distinguishes a valid empty object from a non-object. */
+    static Set<String> objectKeys(String json) {
+        Tree tree = parse(json, true);
+        if (tree == null) {
+            return null;
+        }
         Set<String> keys = new LinkedHashSet<>();
-        for (JsonField field : parseTopLevelObject(json)) {
-            keys.add(field.name());
+        for (Node node : tree.nodes()) {
+            keys.add(node.path);
         }
         return keys;
     }
@@ -269,12 +232,17 @@ public final class JsonBodyHelper {
      * is not well-formed. Iterative, so arbitrarily deep nesting cannot exhaust the stack.
      */
     public static Tree parseTree(String json) {
+        return parse(json, false);
+    }
+
+    // Response matching validates the same grammar but retains only the root object's fields.
+    private static Tree parse(String json, boolean topLevelOnly) {
         if (json == null) {
             return null;
         }
         final int n = json.length();
         int i = skipWhitespace(json, 0, n);
-        if (i >= n || (json.charAt(i) != '{' && json.charAt(i) != '[')) {
+        if (i >= n || (json.charAt(i) != '{' && (topLevelOnly || json.charAt(i) != '['))) {
             return null;
         }
         int rootStart = i;
@@ -315,8 +283,9 @@ public final class JsonBodyHelper {
             }
 
             // A member: "key": value for objects, value for arrays.
+            boolean retain = !topLevelOnly || stack.size() == 1;
             String rawKey = null;
-            String path;
+            String path = null;
             if (frame.object) {
                 if (c != '"') {
                     return null;
@@ -325,12 +294,12 @@ public final class JsonBodyHelper {
                 if (keyEnd < 0) {
                     return null;
                 }
-                rawKey = json.substring(i + 1, keyEnd);
-                if (frame.path == null || stack.size() > PATH_DEPTH_LIMIT) {
-                    path = null;
-                } else {
-                    String key = unescape(rawKey);
-                    path = frame.path.isEmpty() ? key : frame.path + "." + key;
+                if (retain) {
+                    rawKey = json.substring(i + 1, keyEnd);
+                    if (frame.path != null && stack.size() <= PATH_DEPTH_LIMIT) {
+                        String key = unescape(rawKey);
+                        path = frame.path.isEmpty() ? key : frame.path + "." + key;
+                    }
                 }
                 i = skipWhitespace(json, keyEnd + 1, n);
                 if (i >= n || json.charAt(i) != ':') {
@@ -340,15 +309,16 @@ public final class JsonBodyHelper {
                 if (i >= n) {
                     return null;
                 }
-            } else {
+            } else if (retain) {
                 path = frame.path == null || stack.size() > PATH_DEPTH_LIMIT ? null : frame.path + "[" + frame.count + "]";
             }
             frame.count++;
             frame.expectMember = false;
 
-            int index = nodes.size();
-            Node node = new Node(path, rawKey, frame.node, stack.size(), i);
-            nodes.add(node);
+            int index = retain ? nodes.size() : -1;
+            if (retain) {
+                nodes.add(new Node(path, rawKey, frame.node, stack.size(), i));
+            }
             char first = json.charAt(i);
             if (first == '{' || first == '[') {
                 stack.push(new Frame(first == '{', index, path));
@@ -360,12 +330,14 @@ public final class JsonBodyHelper {
                 int endQuote = findStringEnd(json, i, n);
                 valueEnd = endQuote < 0 ? -1 : endQuote + 1;
             } else {
-                valueEnd = findValueEnd(json, i, n);
+                valueEnd = primitiveEnd(json, i, n);
             }
             if (valueEnd <= i) {
                 return null;
             }
-            node.valueEnd = valueEnd;
+            if (retain) {
+                nodes.get(index).valueEnd = valueEnd;
+            }
             i = valueEnd;
         }
     }
@@ -386,8 +358,22 @@ public final class JsonBodyHelper {
         int i = quoteStart + 1;
         while (i < limit) {
             char c = s.charAt(i);
+            if (c < 0x20) {
+                return -1;
+            }
             if (c == '\\') {
-                i += 2;
+                if (++i >= limit) {
+                    return -1;
+                }
+                char escape = s.charAt(i++);
+                if (escape == 'u') {
+                    if (parseHex4(s, i) < 0) {
+                        return -1;
+                    }
+                    i += 4;
+                } else if ("\"\\/bfnrt".indexOf(escape) < 0) {
+                    return -1;
+                }
                 continue;
             }
             if (c == '"') {
@@ -398,38 +384,7 @@ public final class JsonBodyHelper {
         return -1;
     }
 
-    /** Returns the exclusive end index of the value starting at {@code start}, or -1 if malformed. */
-    private static int findValueEnd(String s, int start, int limit) {
-        char first = s.charAt(start);
-        if (first == '"') {
-            int endQuote = findStringEnd(s, start, limit);
-            return endQuote < 0 ? -1 : endQuote + 1;
-        }
-        if (first == '{' || first == '[') {
-            int depth = 0;
-            int i = start;
-            while (i < limit) {
-                char c = s.charAt(i);
-                if (c == '"') {
-                    int endQuote = findStringEnd(s, i, limit);
-                    if (endQuote < 0) {
-                        return -1;
-                    }
-                    i = endQuote + 1;
-                    continue;
-                }
-                if (c == '{' || c == '[') {
-                    depth++;
-                } else if (c == '}' || c == ']') {
-                    depth--;
-                    if (depth == 0) {
-                        return i + 1;
-                    }
-                }
-                i++;
-            }
-            return -1;
-        }
+    private static int primitiveEnd(String s, int start, int limit) {
         // Primitive: number, true, false or null.
         int i = start;
         while (i < limit) {
@@ -449,7 +404,7 @@ public final class JsonBodyHelper {
         StringBuilder sb = new StringBuilder(raw.length());
         for (int i = 0; i < raw.length(); i++) {
             char c = raw.charAt(i);
-            if (c != '\\' || i + 1 >= raw.length()) {
+            if (c != '\\') {
                 sb.append(c);
                 continue;
             }
@@ -461,15 +416,10 @@ public final class JsonBodyHelper {
                 case 'r' -> sb.append('\r');
                 case 't' -> sb.append('\t');
                 case 'u' -> {
-                    int codeUnit = parseHex4(raw, i + 1);
-                    if (codeUnit >= 0) {
-                        sb.append((char) codeUnit);
-                        i += 4;
-                    } else {
-                        sb.append("\\u");
-                    }
+                    sb.append((char) parseHex4(raw, i + 1));
+                    i += 4;
                 }
-                default -> sb.append(next); // covers \" \\ \/ and tolerates unknown escapes
+                default -> sb.append(next); // \" \\ \/ already validated by findStringEnd
             }
         }
         return sb.toString();
@@ -481,7 +431,7 @@ public final class JsonBodyHelper {
         }
         int value = 0;
         for (int i = from; i < from + 4; i++) {
-            int digit = Character.digit(s.charAt(i), 16);
+            int digit = s.charAt(i) < 128 ? Character.digit(s.charAt(i), 16) : -1;
             if (digit < 0) {
                 return -1;
             }

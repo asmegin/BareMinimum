@@ -1,13 +1,17 @@
 package com.bareminimum.ui;
 
+import com.bareminimum.model.MinimizationProfile;
+
 import javax.swing.AbstractButton;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JTable;
 import javax.swing.plaf.basic.BasicHTML;
 import javax.swing.table.DefaultTableCellRenderer;
+import java.awt.Component;
 
 /**
  * Stops Swing from interpreting untrusted text as HTML.
@@ -67,6 +71,14 @@ final class SafeRendering {
     private static final class PlainTextListCellRenderer extends DefaultListCellRenderer {
         PlainTextListCellRenderer() {
             putClientProperty(HTML_DISABLE, Boolean.TRUE);
+        }
+
+        @Override
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                       boolean selected, boolean focused) {
+            // Keep the summary in the popup and just the name in the collapsed toolbar.
+            Object label = index == -1 && value instanceof MinimizationProfile p ? p.getName() : value;
+            return super.getListCellRendererComponent(list, label, index, selected, focused);
         }
     }
 }

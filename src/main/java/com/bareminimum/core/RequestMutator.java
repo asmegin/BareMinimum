@@ -171,12 +171,12 @@ public final class RequestMutator {
             List<HttpHeader> cookieList = new ArrayList<>();
             for (HttpHeader header : headers) {
                 String name = header.name();
-                if (name == null || name.isBlank()) {
+                if (name == null || name.isBlank() || config.isHeaderPinned(name)) {
                     continue;
                 }
                 if (COOKIE.equalsIgnoreCase(name)) {
                     cookieList.add(header);
-                } else if (!MinimizationConfig.isAlwaysPinned(name) && !config.isHeaderPinned(name)) {
+                } else {
                     candidateList.add(header);
                 }
             }

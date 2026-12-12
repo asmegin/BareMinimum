@@ -2,6 +2,7 @@ package com.bareminimum.ui;
 
 import burp.api.montoya.MontoyaApi;
 import burp.api.montoya.core.ByteArray;
+import burp.api.montoya.http.HttpService;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.ui.Selection;
@@ -20,7 +21,6 @@ import com.bareminimum.model.MinimizationTarget;
 import com.bareminimum.model.RemovableItem;
 
 import javax.swing.BorderFactory;
-import javax.swing.BoxLayout;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -32,11 +32,10 @@ import javax.swing.JSplitPane;
 import javax.swing.JTable;
 import javax.swing.table.AbstractTableModel;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Component;
-import java.awt.FlowLayout;
-import java.awt.Font;
+import java.awt.Dimension;
 import java.awt.GridLayout;
+import java.awt.Insets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -46,11 +45,11 @@ import java.util.Set;
 /**
  * Provides the "BareMinimum" tab inside Burp Repeater (and other request editors).
  * Features:
- * - "Minimize Request" button that enacts the currently selected saved profile (e.g., "GET - ALL 1")
+ * - "Apply profile" button that enacts the currently selected saved profile (e.g., "GET - ALL 1")
  * - Profile selector dropdown synced with the right-click context menu
  * - One-click discovery buttons (Find Cookies, Find Headers, Find Params, Find ALL)
  * - Interactive item checklist + embedded Raw Request preview
- * - One-click "Restore Original" undo button
+ * - One-click "Restore" undo button
  */
 public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorProvider {
     private final MontoyaApi api;
@@ -79,6 +78,7 @@ public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorPr
         private final JPanel mainPanel;
         private final DefaultComboBoxModel<MinimizationProfile> profileComboModel;
         private final JComboBox<MinimizationProfile> profileCombo;
+        private final JPanel profileRow;
         private final JButton minimizeButton;
         private final JButton restoreButton;
         private final JCheckBox autoApplyCheckBox;
@@ -101,82 +101,93 @@ public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorPr
 
         BareMinimumRequestEditor(EditorCreationContext creationContext) {
             this.editable = creationContext.editorMode() != EditorMode.READ_ONLY;
-            this.mainPanel = new JPanel(new BorderLayout(6, 6));
-            this.mainPanel.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+            // Scope comes first. Full descriptions stay in tooltips and the context menu.
+            JPanel topContainer = new JPanel(new BorderLayout(0, 5));
+            JPanel discoveryRow = new JPanel(new BorderLayout(6, 0));
+            JLabel discover = new JLabel("Discover:");
+            discoveryRow.add(discover, BorderLayout.WEST);
+            GridLayout scopes = new GridLayout(1, 0, 5, 4);
+            JPanel buttons = new JPanel(scopes);
+            for (MinimizationTarget target : List.of(MinimizationTarget.ALL, MinimizationTarget.COOKIES,
+                    MinimizationTarget.HEADERS, MinimizationTarget.PARAMETERS)) {
+                String label = switch (target) {
+                    case ALL -> "All";
+                    case COOKIES -> "Cookies";
+                    case HEADERS -> "Headers";
+                    case PARAMETERS -> "Params";
+                };
+                JButton button = toolbarButton(label, "Find required " + target.itemNoun());
+                button.addActionListener(e -> runDiscovery(target));
+                buttons.add(button);
+            }
+            discoveryRow.add(buttons, BorderLayout.CENTER);
+            topContainer.add(discoveryRow, BorderLayout.NORTH);
 
-            // Top Toolbar: Profile Selector + Minimize Request button + Discovery actions
-            JPanel topContainer = new JPanel();
-            topContainer.setLayout(new BoxLayout(topContainer, BoxLayout.Y_AXIS));
-
-            JPanel profileRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
-            profileRow.add(new JLabel("Saved Profile:"));
-
+            this.profileRow = new JPanel(new BorderLayout(6, 0));
             this.profileComboModel = new DefaultComboBoxModel<>();
             this.profileCombo = new JComboBox<>(profileComboModel);
-            this.profileCombo.setPrototypeDisplayValue(new MinimizationProfile(
-                    "POST - COOKIES 10", "POST", "/", MinimizationTarget.COOKIES,
-                    Set.of("a", "b"), Set.of(), Set.of(), Set.of(), 10, 2, 5, null, null));
-            this.profileCombo.addActionListener(e -> {
+            JLabel profileLabel = new JLabel("Profile:") {
+                @Override
+                public Dimension getPreferredSize() {
+                    return discover.getPreferredSize();
+                }
+            };
+            profileLabel.setLabelFor(profileCombo);
+            profileRow.add(profileLabel, BorderLayout.WEST);
+            profileCombo.addActionListener(e -> {
                 if (!updatingCombo) {
                     MinimizationProfile selected = (MinimizationProfile) profileCombo.getSelectedItem();
                     if (selected != null && selected != profileStore.getActiveProfile()) {
                         profileStore.setActiveProfile(selected);
                     }
-                    updateMinimizeButtonLabel();
+                    updateProfileControls();
                 }
             });
-            profileRow.add(profileCombo);
+            profileRow.add(profileCombo, BorderLayout.CENTER);
+            this.minimizeButton = toolbarButton("Apply profile", "Minimize this request using the selected profile");
+            minimizeButton.addActionListener(e -> applySelectedProfile());
+            profileRow.add(minimizeButton, BorderLayout.EAST);
+            topContainer.add(profileRow, BorderLayout.CENTER);
 
-            this.minimizeButton = SafeRendering.plainText(new JButton("Minimize Request"));
-            this.minimizeButton.setFont(minimizeButton.getFont().deriveFont(Font.BOLD));
-            this.minimizeButton.setBackground(new Color(255, 102, 51));
-            this.minimizeButton.setForeground(Color.WHITE);
-            this.minimizeButton.setOpaque(true);
-            this.minimizeButton.addActionListener(e -> applySelectedProfile());
-            profileRow.add(minimizeButton);
-
-            this.restoreButton = new JButton("Restore Original");
-            this.restoreButton.setEnabled(false);
-            this.restoreButton.addActionListener(e -> restoreBackupRequest());
-            profileRow.add(restoreButton);
-
-            topContainer.add(profileRow);
-
-            // Second toolbar row: 4 Discovery Buttons laid out in a 1x4 grid so none ever clip off-screen
-            JPanel discoveryRow = new JPanel(new BorderLayout(6, 2));
-            discoveryRow.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
-            discoveryRow.add(new JLabel("Discover:"), BorderLayout.WEST);
-
-            JPanel buttonsGrid = new JPanel(new GridLayout(1, 4, 6, 0));
-            MinimizationTarget[] orderedTargets = {
-                    MinimizationTarget.ALL,
-                    MinimizationTarget.COOKIES,
-                    MinimizationTarget.HEADERS,
-                    MinimizationTarget.PARAMETERS
-            };
-            for (MinimizationTarget target : orderedTargets) {
-                JButton btn = new JButton(target.menuLabel());
-                if (target == MinimizationTarget.ALL) {
-                    btn.setFont(btn.getFont().deriveFont(Font.BOLD));
-                }
-                btn.addActionListener(e -> runDiscovery(target));
-                buttonsGrid.add(btn);
+            this.autoApplyCheckBox = new JCheckBox("Auto-apply", editable);
+            autoApplyCheckBox.setToolTipText("Apply the result when discovery finishes if the request is unchanged");
+            JButton applyChecked = toolbarButton("Apply checked", "Keep the checked items in this request");
+            applyChecked.addActionListener(e -> applyCheckedTableItems());
+            this.restoreButton = toolbarButton("Restore", "Restore the original request before changes in this tab");
+            restoreButton.setEnabled(false);
+            restoreButton.addActionListener(e -> restoreBackupRequest());
+            JPanel actions = new JPanel(new BorderLayout(5, 0));
+            actions.add(applyChecked, BorderLayout.CENTER);
+            actions.add(restoreButton, BorderLayout.EAST);
+            JPanel options = new JPanel(new BorderLayout(6, 4));
+            options.add(autoApplyCheckBox, BorderLayout.WEST);
+            options.add(actions, BorderLayout.EAST);
+            if (editable) {
+                topContainer.add(options, BorderLayout.SOUTH);
             }
-            discoveryRow.add(buttonsGrid, BorderLayout.CENTER);
-            topContainer.add(discoveryRow);
 
-            // Third toolbar row: Auto-minimize toggle & manual checklist apply button
-            JPanel optionsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
-            this.autoApplyCheckBox = new JCheckBox("Auto-minimize when finished", true);
-            this.autoApplyCheckBox.setEnabled(editable);
-            optionsRow.add(autoApplyCheckBox);
-
-            JButton applyCheckedBtn = new JButton("Apply Checked Items");
-            applyCheckedBtn.setEnabled(editable);
-            applyCheckedBtn.addActionListener(e -> applyCheckedTableItems());
-            optionsRow.add(applyCheckedBtn);
-
-            topContainer.add(optionsRow);
+            this.mainPanel = new JPanel(new BorderLayout(6, 6)) {
+                @Override
+                public void doLayout() {
+                    // Measure with Burp's current font and theme before BorderLayout sizes the toolbar.
+                    int width = getWidth() - getInsets().left - getInsets().right;
+                    int cellWidth = 0;
+                    for (Component button : buttons.getComponents()) {
+                        cellWidth = Math.max(cellWidth, button.getPreferredSize().width);
+                    }
+                    int available = width - discover.getPreferredSize().width - 6;
+                    int columns = buttons.getComponentCount();
+                    scopes.setRows(available >= columns * cellWidth + (columns - 1) * scopes.getHgap() ? 1 : 2);
+                    boolean stack = width < autoApplyCheckBox.getPreferredSize().width + actions.getPreferredSize().width + 6;
+                    BorderLayout layout = (BorderLayout) options.getLayout();
+                    String position = stack ? BorderLayout.NORTH : BorderLayout.WEST;
+                    if (!position.equals(layout.getConstraints(autoApplyCheckBox))) {
+                        options.add(autoApplyCheckBox, position);
+                    }
+                    super.doLayout();
+                }
+            };
+            mainPanel.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
             mainPanel.add(topContainer, BorderLayout.NORTH);
 
             // Center SplitPane: Left = checklist of items in request, Right = Raw HTTP request editor
@@ -199,7 +210,7 @@ public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorPr
 
             // Bottom status bar
             this.statusLabel = SafeRendering.plainText(new JLabel(
-                    "BareMinimum — Select a saved profile and click 'Minimize Request', or run a discovery scan."));
+                    "Discovery replays this request. Only use it if safe to repeat."));
             mainPanel.add(statusLabel, BorderLayout.SOUTH);
 
             api.userInterface().applyThemeToComponent(mainPanel);
@@ -225,21 +236,24 @@ public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorPr
                 if (active != null) {
                     profileComboModel.setSelectedItem(active);
                 }
-                updateMinimizeButtonLabel();
+                updateProfileControls();
             } finally {
                 updatingCombo = false;
             }
         }
 
-        private void updateMinimizeButtonLabel() {
-            MinimizationProfile active = (MinimizationProfile) profileCombo.getSelectedItem();
-            if (active != null) {
-                minimizeButton.setText("Minimize Request [" + active.getName() + "]");
-                minimizeButton.setEnabled(editable && currentEditorRequest != null);
-            } else {
-                minimizeButton.setText("Minimize Request (No Profile Saved)");
-                minimizeButton.setEnabled(false);
-            }
+        private JButton toolbarButton(String text, String description) {
+            JButton button = new JButton(text);
+            button.setMargin(new Insets(2, 6, 2, 6));
+            button.setToolTipText(description);
+            button.getAccessibleContext().setAccessibleDescription(description);
+            return button;
+        }
+
+        private void updateProfileControls() {
+            boolean selected = profileCombo.getSelectedItem() != null;
+            profileRow.setVisible(editable && selected);
+            minimizeButton.setEnabled(selected && currentEditorRequest != null);
         }
 
         private void applySelectedProfile() {
@@ -282,13 +296,12 @@ public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorPr
                 // Re-read the request in case it was edited by hand since the checklist was built,
                 // and drop exactly those items the user unchecked that are still present.
                 Set<RemovableItem> unchecked = tableModel.getUncheckedItems();
-                List<RemovableItem> latestItems =
-                        RequestMutator.extractCandidates(base, MinimizationTarget.ALL, config);
-                Set<RemovableItem> kept = new LinkedHashSet<>(latestItems);
+                RequestMutator.Prepared prepared = RequestMutator.prepare(base, MinimizationTarget.ALL, config);
+                Set<RemovableItem> kept = new LinkedHashSet<>(prepared.candidates());
                 kept.removeAll(unchecked);
-                keptCount = kept.size();
-                totalCount = latestItems.size();
-                mutated = RequestMutator.buildRequestWithSubset(base, MinimizationTarget.ALL, kept, config);
+                keptCount = prepared.effective(kept).size();
+                totalCount = prepared.candidates().size();
+                mutated = prepared.build(kept);
             } catch (RuntimeException e) {
                 statusLabel.setText("Could not apply selection: " + e);
                 return;
@@ -304,7 +317,8 @@ public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorPr
                 return;
             }
             final int generationAtStart = requestGeneration;
-            statusLabel.setText("Queued '" + target.menuLabel() + "' via binary search...");
+            final byte[] contentsAtStart = editable ? editorBytes() : null;
+            statusLabel.setText("Queued discovery for " + target.itemNoun() + "...");
             jobManager.startJob(base, null, target, result -> {
                 if (generationAtStart != requestGeneration) {
                     return; // this tab is showing a different request now
@@ -314,6 +328,10 @@ public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorPr
                             + result.requiredItems().size() + "/" + result.allCandidates().size()
                             + " items in " + result.requestsSent() + " requests (" + result.rounds() + " rounds).");
                     if (editable && autoApplyCheckBox.isSelected() && result.minimizedRequest() != null) {
+                        if (contentsAtStart == null || !Arrays.equals(contentsAtStart, editorBytes())) {
+                            statusLabel.setText("Edits kept. Profile saved without applying it.");
+                            return;
+                        }
                         rememberBackup(base);
                         showProducedRequest(result.minimizedRequest());
                     }
@@ -325,7 +343,7 @@ public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorPr
             });
         }
 
-        /** Keeps the first pre-minimization request so "Restore Original" can bring it back. */
+        /** Keeps the first pre-minimization request so "Restore" can bring it back. */
         private void rememberBackup(HttpRequest beforeChange) {
             if (backupOriginalRequest == null) {
                 backupOriginalRequest = beforeChange;
@@ -339,25 +357,37 @@ public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorPr
 
         /** Shows a request this tab generated and marks the editor as modified so Burp picks it up. */
         private void produce(HttpRequest produced) {
+            requestGeneration++;
             this.modified = true;
             this.lastProducedBytes = bytesOf(produced);
             showRequest(produced);
         }
 
         private HttpRequest getLatestRequestFromEditor() {
-            if (currentEditorRequest != null && rawPreviewEditor.isModified()) {
-                ByteArray contents = rawPreviewEditor.getContents();
-                if (contents != null) {
-                    try {
+            try {
+                if (currentEditorRequest != null && rawPreviewEditor.isModified()) {
+                    ByteArray contents = rawPreviewEditor.getContents();
+                    if (contents != null) {
                         return currentEditorRequest.httpService() != null
                                 ? HttpRequest.httpRequest(currentEditorRequest.httpService(), contents)
                                 : HttpRequest.httpRequest(contents);
-                    } catch (RuntimeException ignored) {
-                        // Fall back to the last request we parsed successfully.
                     }
+                } else {
+                    return currentEditorRequest;
                 }
+            } catch (RuntimeException ignored) {
+                // Never run a command against the previous request when edited bytes cannot be read.
             }
-            return currentEditorRequest;
+            statusLabel.setText("Could not read the edited request. Check the raw request and try again.");
+            return null;
+        }
+
+        private byte[] editorBytes() {
+            try {
+                return rawPreviewEditor.getContents().getBytes();
+            } catch (RuntimeException e) {
+                return null;
+            }
         }
 
         private void showRequest(HttpRequest req) {
@@ -375,7 +405,7 @@ public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorPr
                 this.rawPreviewEditor.setContents(ByteArray.byteArray(new byte[0]));
                 this.tableModel.setItems(List.of());
             }
-            updateMinimizeButtonLabel();
+            updateProfileControls();
         }
 
         private byte[] bytesOf(HttpRequest request) {
@@ -388,7 +418,8 @@ public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorPr
 
         @Override
         public HttpRequest getRequest() {
-            return getLatestRequestFromEditor();
+            HttpRequest latest = getLatestRequestFromEditor();
+            return latest != null ? latest : currentEditorRequest;
         }
 
         @Override
@@ -398,7 +429,8 @@ public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorPr
             // After we minimize, Burp takes our request and later hands the very same bytes back.
             // That is still "our" request, so the undo state must survive it.
             byte[] incomingBytes = bytesOf(incoming);
-            boolean isOurOwnOutput = incomingBytes != null && Arrays.equals(incomingBytes, lastProducedBytes);
+            boolean isOurOwnOutput = incomingBytes != null && Arrays.equals(incomingBytes, lastProducedBytes)
+                    && sameService(incoming, currentEditorRequest);
             if (!isOurOwnOutput) {
                 backupOriginalRequest = null;
                 lastProducedBytes = null;
@@ -408,6 +440,18 @@ public final class BareMinimumRepeaterTabProvider implements HttpRequestEditorPr
             this.modified = false;
             showRequest(incoming);
             this.restoreButton.setEnabled(editable && backupOriginalRequest != null);
+        }
+
+        private boolean sameService(HttpRequest a, HttpRequest b) {
+            try {
+                HttpService first = a.httpService();
+                HttpService second = b.httpService();
+                return first == second || (first != null && second != null
+                        && first.port() == second.port() && first.secure() == second.secure()
+                        && first.host().equalsIgnoreCase(second.host()));
+            } catch (RuntimeException e) {
+                return false;
+            }
         }
 
         @Override

@@ -6,7 +6,7 @@ package com.bareminimum.model;
 public enum MinimizationTarget {
     COOKIES("Find required cookies", "COOKIES", "cookies", true, false, false),
     HEADERS("Find required headers", "HEADERS", "headers (other than pinned ones)", false, true, false),
-    PARAMETERS("Find required parameters", "PARAMS", "URL, body or JSON parameters", false, false, true),
+    PARAMETERS("Find required parameters", "PARAMS", "URL, form, JSON or XML parameters", false, false, true),
     ALL("Find required ALL", "ALL", "cookies, headers or parameters", true, true, true);
 
     private final String menuLabel;

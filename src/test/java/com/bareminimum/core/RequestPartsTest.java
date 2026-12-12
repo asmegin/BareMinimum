@@ -49,7 +49,31 @@ class RequestPartsTest {
     }
 
     @Test
+    void largeFormWithoutContentTypeCanBeInspectedWithoutRecursiveMatching() {
+        String body = "x=1&".repeat(20_000) + "end=";
+        assertTrue(RequestParts.looksUrlEncoded(body));
+        assertFalse(RequestParts.looksUrlEncoded(body + "&"));
+    }
+
+    @Test
+    void multipartClosingMarkerMustOccupyAWholeLine() {
+        String first = "--B\r\nContent-Disposition: form-data; name=x\r\n\r\nabc\r\n--B--more\r\nxyz\r\n";
+        String second = "--B\r\nContent-Disposition: form-data; name=y\r\n\r\n2\r\n";
+        String end = "--B-- \t\r\nepilogue";
+        assertNull(RequestParts.parseMultipart(first, "B"));
+        Multipart multipart = RequestParts.parseMultipart("preamble\r\n" + first + second + end, "B");
+        assertNotNull(multipart);
+        assertEquals(2, multipart.parts().size());
+        assertEquals("preamble\r\n" + first + end, multipart.rebuild(List.of(multipart.parts().get(0))));
+        assertEquals("--B--", RequestParts.parseMultipart(first + "--B--", "B").rebuild(List.of()));
+    }
+
+    @Test
     void boundaryIsReadFromContentType() {
+        assertEquals("real", RequestParts.multipartBoundary("multipart/form-data; x-boundary=fake; boundary=real"));
+        assertEquals("real", RequestParts.multipartBoundary("multipart/form-data; note=\"a; boundary=fake\"; boundary=real"));
+        assertNull(RequestParts.multipartBoundary("multipart/form-data; boundary=\"unfinished"));
+        assertNull(RequestParts.multipartBoundary("multipart/form-data; boundary=\"\""));
         assertEquals("XyZ", RequestParts.multipartBoundary("multipart/form-data; boundary=XyZ"));
         assertEquals("a b", RequestParts.multipartBoundary("Multipart/Form-Data; charset=utf-8; boundary=\"a b\""));
         assertNull(RequestParts.multipartBoundary("multipart/form-data"));

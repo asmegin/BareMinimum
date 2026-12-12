@@ -93,6 +93,15 @@ class JsonBodyHelperTest {
     }
 
     @Test
+    void rejectsInvalidEscapesControlCharactersAndMalformedNestedValues() {
+        for (String input : List.of("{\"a\":\"\\z\"}", "{\"b\\u12\":1}", "{\"a\":\"line\nbreak\"}",
+                "{\"a\":[1,]}", "{\"a\":{unquoted:1}}", "{\"a\":[1}}")) {
+            assertTrue(JsonBodyHelper.parseTopLevelObject(input).isEmpty(), input);
+            assertNull(JsonBodyHelper.parseTree(input), input);
+        }
+    }
+
+    @Test
     void nullInputIsNotJson() {
         assertTrue(JsonBodyHelper.parseTopLevelObject(null).isEmpty());
         assertTrue(JsonBodyHelper.topLevelKeys(null).isEmpty());

@@ -124,6 +124,18 @@ class RequestMutatorTest {
     }
 
     @Test
+    void pinningCookieProtectsEveryCookieHeaderEvenWhenApplyingAProfile() {
+        config.setPinnedHeadersFromCsv("cOoKiE");
+        HttpRequest request = FakeHttp.request("GET", "/", "", "Cookie: a=1; b=2", "cookie: c=3", "X: drop");
+        assertTrue(RequestMutator.extractCandidates(request, MinimizationTarget.COOKIES, config).isEmpty());
+        assertSame(request, subset(request, MinimizationTarget.COOKIES, item -> false));
+        MinimizationProfile profile = new ProfileStore().createAndSaveProfile(
+                request, request, MinimizationTarget.ALL, 4, List.of(), 3);
+        assertEquals(List.of("Cookie: a=1; b=2", "cookie: c=3"),
+                FakeHttp.headerLines(RequestMutator.applyProfile(request, profile, config)));
+    }
+
+    @Test
     void pinnedHeadersAreNeverCandidatesAndNeverRemoved() {
         MinimizationConfig custom = new MinimizationConfig();
         custom.setPinnedHeadersFromCsv("Authorization, X-Keep");

@@ -432,7 +432,10 @@ public final class BareMinimumSuiteTab extends JPanel implements ProgressListene
 
         if (profile.getTarget().includesCookies()) {
             sb.append("=== Required Cookies (").append(profile.getRequiredCookies().size()).append(") ===\n");
-            appendNames(sb, profile.getRequiredCookies(), "(None required — all cookies can be removed)");
+            appendNames(sb, profile.getRequiredCookies(), "(No individual cookies listed)");
+            if (config.isHeaderPinned("Cookie")) {
+                sb.append("  Cookie is currently pinned. Applying this profile preserves all cookies.\n");
+            }
             sb.append('\n');
         }
 
@@ -448,7 +451,7 @@ public final class BareMinimumSuiteTab extends JPanel implements ProgressListene
             sb.append("=== Required URL Parameters (").append(profile.getRequiredUrlParams().size())
                     .append(") ===\n");
             appendNames(sb, profile.getRequiredUrlParams(), "(None required)");
-            sb.append("\n=== Required Body / JSON Parameters (").append(profile.getRequiredBodyParams().size())
+            sb.append("\n=== Required Body / JSON / XML Parameters (").append(profile.getRequiredBodyParams().size())
                     .append(") ===\n");
             appendNames(sb, profile.getRequiredBodyParams(), "(None required)");
         }

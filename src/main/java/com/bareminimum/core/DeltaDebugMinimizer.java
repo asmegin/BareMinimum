@@ -329,6 +329,10 @@ public final class DeltaDebugMinimizer {
                                 + " was hit), so the result cannot be trusted. Nothing was saved.");
                     }
                     required = eliminateOneByOne();
+                    if (!confirmStillWorks(new LinkedHashSet<>(required), "Verifying fallback result")) {
+                        return shouldStop() ? stopped()
+                                : failure("The fallback result no longer matches the baseline. Nothing was saved.");
+                    }
                 }
             }
 
@@ -425,6 +429,12 @@ public final class DeltaDebugMinimizer {
                         + " matching' to 'Rules' in the BareMinimum settings and try again.");
             }
             listener.onBaselineEstablished(comparator.getBaselineStatusCode(), comparator.getBaselineBodyLength());
+            if (!comparator.passesBasicRules(baseline)) {
+                if (emptySent != null) {
+                    account(emptySent);
+                }
+                return failure("The baseline response failed the required or forbidden substring rule.");
+            }
 
             // Log the extra copies and check they agree with the baseline.
             boolean noResponse = extraCopies.size() < copiesWanted - 1;
@@ -801,8 +811,7 @@ public final class DeltaDebugMinimizer {
 
         /**
          * Fallback: starting from the original request (just confirmed to work), drop items one at
-         * a time and keep each removal that still reproduces the baseline. Every state it settles
-         * on has been observed to work, so the result is verified by construction.
+         * a time and keep each removal that still reproduces the baseline.
          */
         private List<RemovableItem> eliminateOneByOne() {
             List<RemovableItem> current = new ArrayList<>(all);
@@ -904,7 +913,7 @@ public final class DeltaDebugMinimizer {
                     requestCount,
                     rounds,
                     response == null ? check.description + " (no response)" : check.description,
-                    check.kept.size(),
+                    key.size(),
                     all.size(),
                     response == null ? 0 : response.statusCode(),
                     ResponseComparator.bodyLength(response),
@@ -977,7 +986,12 @@ public final class DeltaDebugMinimizer {
             int delay = cfg.getRequestDelayMs();
             if (delay > 0 && anySent) {
                 try {
-                    Thread.sleep(delay);
+                    // Cancel Run sets a flag without interrupting Burp's worker.
+                    while (delay > 0 && !cancelled()) {
+                        int slice = Math.min(delay, 100);
+                        Thread.sleep(slice);
+                        delay -= slice;
+                    }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     return false;
@@ -990,7 +1004,8 @@ public final class DeltaDebugMinimizer {
         /** Sends a request, retrying once so a single network blip cannot skew the result. */
         private Sent sendWithRetry(HttpRequest request) {
             Sent first = sendOnce(request);
-            if (first.response() != null || cancelled()) {
+            if (first.response() != null || cancelled()
+                    || (cfg.getRequestDelayMs() > 0 && !pauseBeforeSending())) {
                 return first;
             }
             Sent second = sendOnce(request);

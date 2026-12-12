@@ -26,6 +26,19 @@ class ResponseComparatorTest {
     }
 
     @Test
+    void emptyJsonObjectStillEnforcesTheJsonRule() {
+        MinimizationConfig config = new MinimizationConfig();
+        ResponseComparator comparator = new ResponseComparator(FakeHttp.response(200, " \n{ }"), config);
+        assertTrue(comparator.isEquivalent(FakeHttp.response(200, "{}")));
+        for (String text : List.of("[]", "ok", "{\"error\":1}", "{bad}")) {
+            assertFalse(comparator.isEquivalent(FakeHttp.response(200, text)), text);
+        }
+        config.setCheckJsonStructure(false);
+        assertTrue(new ResponseComparator(FakeHttp.response(200, "{}"), config)
+                .isEquivalent(FakeHttp.response(200, "ok")));
+    }
+
+    @Test
     void statusCodeRuleCanBeSwitchedOff() {
         MinimizationConfig config = new MinimizationConfig();
         HttpResponse sameBodyOtherStatus = FakeHttp.response(203, "{\"user\": \"bob\", \"balance\": 100}");

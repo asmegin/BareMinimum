@@ -2,8 +2,6 @@ package com.bareminimum.core;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -16,14 +14,9 @@ import java.util.regex.Pattern;
  */
 public final class RequestParts {
 
-    private static final Pattern BOUNDARY =
-            Pattern.compile("(?i)boundary\\s*=\\s*(?:\"([^\"]+)\"|([^;,\\s]+))");
-    private static final Pattern DISPOSITION_NAME =
-            Pattern.compile("(?i)(?:^|[;\\s])name\\s*=\\s*(?:\"([^\"]*)\"|([^;\\s]+))");
-    private static final Pattern DISPOSITION_FILENAME =
-            Pattern.compile("(?i)(?:^|[;\\s])filename\\s*=\\s*(?:\"([^\"]*)\"|([^;\\s]+))");
+    // Each pair ends at '&'. A possessive repeat avoids one regex stack frame per pair.
     private static final Pattern LOOKS_URL_ENCODED =
-            Pattern.compile("[^\\s&=<>{}\\[\\]\"]+=[^\\s&]*(?:&[^\\s&=]+=[^\\s&]*)*");
+            Pattern.compile("[^\\s&=<>{}\\[\\]\"]+=[^\\s&]*(?:&[^\\s&=]+=[^\\s&]*)*+");
 
     /**
      * A removable piece of a request.
@@ -36,15 +29,19 @@ public final class RequestParts {
     }
 
     /** A parsed {@code multipart/form-data} body. */
-    public record Multipart(String boundary, String lineEnding, List<Segment> parts) {
+    public record Multipart(String boundary, String lineEnding, List<Segment> parts,
+                            String preamble, String closing) {
+        public Multipart(String boundary, String lineEnding, List<Segment> parts) {
+            this(boundary, lineEnding, parts, "", "--" + boundary + "--" + lineEnding);
+        }
 
         /** Rebuilds the body from the given parts (in order), closing it with the final boundary. */
         public String rebuild(List<Segment> keptParts) {
-            StringBuilder sb = new StringBuilder();
+            StringBuilder sb = new StringBuilder(preamble);
             for (Segment part : keptParts) {
                 sb.append("--").append(boundary).append(lineEnding).append(part.raw()).append(lineEnding);
             }
-            return sb.append("--").append(boundary).append("--").append(lineEnding).toString();
+            return sb.append(closing).toString();
         }
     }
 
@@ -118,15 +115,16 @@ public final class RequestParts {
      * Extracts the boundary parameter from a {@code multipart/form-data} Content-Type value.
      */
     public static String multipartBoundary(String contentType) {
-        if (contentType == null || !contentType.toLowerCase(Locale.ROOT).contains("multipart/form-data")) {
+        if (contentType == null) {
             return null;
         }
-        Matcher m = BOUNDARY.matcher(contentType);
-        if (!m.find()) {
+        int separator = contentType.indexOf(';');
+        if (separator < 0 || !"multipart/form-data".equalsIgnoreCase(contentType.substring(0, separator).trim())) {
             return null;
         }
-        String boundary = m.group(1) != null ? m.group(1) : m.group(2);
-        return boundary == null || boundary.isEmpty() ? null : boundary;
+        String boundary = parameter(contentType, "boundary");
+        return boundary == null || boundary.isBlank() || boundary.contains("\r") || boundary.contains("\n")
+                ? null : boundary;
     }
 
     /**
@@ -141,6 +139,7 @@ public final class RequestParts {
         final int n = body.length();
 
         List<Segment> parts = new ArrayList<>();
+        String preamble = "";
         String lineEnding = null;
         int contentStart = -1; // start of the part currently being read, or -1 before the first delimiter
         int from = 0;
@@ -156,9 +155,9 @@ public final class RequestParts {
             }
             int after = at + delimiter.length();
             boolean closing = body.startsWith("--", after);
-            int lineBreakAt = closing ? -1 : skipBlanks(body, after, n);
+            int lineBreakAt = skipBlanks(body, closing ? after + 2 : after, n);
             String thisLineEnding = null;
-            if (!closing) {
+            if (!closing || lineBreakAt != n) {
                 if (body.startsWith("\r\n", lineBreakAt)) {
                     thisLineEnding = "\r\n";
                 } else if (lineBreakAt < n && body.charAt(lineBreakAt) == '\n') {
@@ -168,7 +167,9 @@ public final class RequestParts {
                 }
             }
 
-            if (contentStart >= 0) {
+            if (contentStart < 0) {
+                preamble = body.substring(0, at);
+            } else {
                 int contentEnd = at;
                 if (contentEnd - 2 >= contentStart && body.startsWith("\r\n", contentEnd - 2)) {
                     contentEnd -= 2;
@@ -179,7 +180,8 @@ public final class RequestParts {
             }
 
             if (closing) {
-                return new Multipart(boundary, lineEnding == null ? "\r\n" : lineEnding, parts);
+                return new Multipart(boundary, lineEnding == null ? "\r\n" : lineEnding,
+                        List.copyOf(parts), preamble, body.substring(at));
             }
             if (lineEnding == null) {
                 lineEnding = thisLineEnding;
@@ -207,26 +209,61 @@ public final class RequestParts {
         String headers = headerEnd < 0 ? rawPart : rawPart.substring(0, headerEnd);
         String content = headerEnd < 0 ? "" : rawPart.substring(headerEnd + separatorLength);
 
-        String name = "";
+        String name = null;
         String filename = null;
         for (String line : headers.split("\r?\n")) {
-            if (line.toLowerCase(Locale.ROOT).startsWith("content-disposition:")) {
-                String params = line.substring("content-disposition:".length());
-                name = firstGroup(DISPOSITION_NAME.matcher(params), name);
-                filename = firstGroup(DISPOSITION_FILENAME.matcher(params), null);
+            if (line.regionMatches(true, 0, "content-disposition:", 0, "content-disposition:".length())) {
+                name = parameter(line, "name");
+                filename = parameter(line, "filename");
                 break;
             }
         }
         String value = filename != null
                 ? "[file \"" + filename + "\", " + content.length() + " bytes]"
                 : content;
-        return new Segment(name.isEmpty() ? "(unnamed part)" : name, value, rawPart);
+        return new Segment(name == null || name.isEmpty() ? "(unnamed part)" : name, value, rawPart);
     }
 
-    private static String firstGroup(Matcher m, String fallback) {
-        if (!m.find()) {
-            return fallback;
+    /** Reads whole parameters, ignoring semicolons and parameter-like text inside quoted values. */
+    private static String parameter(String header, String wanted) {
+        int pos = header.indexOf(';');
+        int n = header.length();
+        while (pos >= 0 && pos < n) {
+            int start = ++pos;
+            while (pos < n && header.charAt(pos) != '=' && header.charAt(pos) != ';') {
+                pos++;
+            }
+            if (pos == n || header.charAt(pos) == ';') {
+                continue;
+            }
+            boolean match = wanted.equalsIgnoreCase(header.substring(start, pos).trim());
+            pos = skipBlanks(header, pos + 1, n);
+            if (pos < n && header.charAt(pos) == '"') {
+                StringBuilder value = new StringBuilder();
+                for (pos++; pos < n && header.charAt(pos) != '"'; pos++) {
+                    if (header.charAt(pos) == '\\' && pos + 1 < n) {
+                        pos++;
+                    }
+                    value.append(header.charAt(pos));
+                }
+                if (pos == n) {
+                    return null; // unterminated quoted value
+                }
+                pos = skipBlanks(header, pos + 1, n);
+                if (pos < n && header.charAt(pos) != ';') {
+                    return null;
+                }
+                if (match) {
+                    return value.toString();
+                }
+            } else {
+                int end = header.indexOf(';', pos);
+                if (match) {
+                    return header.substring(pos, end < 0 ? n : end).trim();
+                }
+                pos = end;
+            }
         }
-        return m.group(1) != null ? m.group(1) : m.group(2);
+        return null;
     }
 }

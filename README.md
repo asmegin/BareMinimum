@@ -28,7 +28,7 @@ The BApp Store already contains [Request Minimizer](https://portswigger.net/bapp
 - **A choice of scope**: cookies, headers, parameters, or all of them.
 - **Reusable profiles**: a result is saved by name and can be applied to other requests later.
 - **Final confirmation**: the minimized request is re-sent at the end, so an expired session cannot produce a wrong result.
-- **Progress, cancel and undo**: a live step log, a **Cancel Run** button, and a request editor tab with an item checklist and **Restore Original**.
+- **Progress, cancel and undo**: a live step log, a **Cancel Run** button, and a request editor tab with an item checklist and **Restore**.
 - **Works from anywhere**, including Proxy history and the site map, not just editable request editors.
 
 ## Important: this extension sends requests
@@ -62,10 +62,10 @@ The search runs in the background. Progress and results appear in the **BareMini
 
 Every request editor has a **BareMinimum** tab next to Pretty / Raw / Hex.
 
-- **Discover** buttons run a search on the request shown. With *Auto-minimize when finished* ticked, the result is applied to the request as soon as the search ends.
-- **Saved Profile** and **Minimize Request** apply an existing profile to the request.
-- The **checklist** lists every removable item. Untick the ones you do not want and click **Apply Checked Items**.
-- **Restore Original** undoes the changes made in this tab.
+- Under **Discover**, choose **All**, **Cookies**, **Headers**, or **Params**. **Params** covers the URL query and supported request bodies. The buttons wrap into two rows in narrow panels.
+- **Auto-apply** applies the result if the request is still unchanged when the run ends. If you edit it during a run, your edits are preserved and the saved profile remains available.
+- Once a profile is saved, editable tabs show a **Profile** selector and **Apply profile** button.
+- To remove items manually, untick them in the checklist and click **Apply checked**. **Restore** undoes changes made in this tab.
 
 ### The BareMinimum tab
 
@@ -92,13 +92,13 @@ Every request editor has a **BareMinimum** tab next to Pretty / Raw / Hex.
 Other settings:
 
 - **Stability check** (rules mode, on by default) — sends the original request a second time before searching. If the two responses do not match each other under your rules, the run stops and tells you, because no comparison would be reliable. Loosen the rules, add a required string, or switch to Burp's response analysis, and try again.
-- **Pinned headers** — headers that are never removed. `Host`, `Content-Length`, and HTTP/2 pseudo-headers (`:authority`, `:path`, `:method`, `:scheme`) are always pinned.
-- **Delay between requests** — for rate-limited targets. Any delay means requests go one at a time.
+- **Pinned headers** — headers that are never removed. `Host`, `Content-Length`, and HTTP/2 pseudo-headers (`:authority`, `:path`, `:method`, `:scheme`) are always pinned. Pin `Cookie` to preserve all cookies during discovery and when applying a profile.
+- **Delay between requests** — any delay makes requests run one at a time. Retries observe the same delay.
 - **Parallel requests** (default 4, up to 16) — how many test requests may be in flight at once. 1 sends them one after another.
 
 Settings are remembered between Burp sessions. Profiles are kept for the current session only.
 
-At the end of each search BareMinimum sends the minimized request once more to confirm it. If that fails and the original request no longer works either — typically because the session expired during the run — the run is reported as failed and no profile is saved.
+The first response must pass your required and forbidden string rules even if the stability check is off. BareMinimum checks that the minimized request matched in the last round, sending it again if needed. If that fails and the original request no longer works either, the run fails without saving a profile. If the original still works, BareMinimum tries removing items one at a time and verifies the result before saving it.
 
 ## Performance
 
@@ -141,12 +141,12 @@ Requires JDK 17 or newer. The Gradle wrapper is included.
 ./gradlew clean test jar
 ```
 
-On Windows use `gradlew.bat`. The extension is written to `build/libs/BareMinimum-1.0.1.jar`. It has no dependencies beyond the Montoya API, which Burp provides.
+On Windows use `gradlew.bat`. The extension is written to `build/libs/BareMinimum-1.0.2.jar`. It has no dependencies beyond the Montoya API, which Burp provides.
 
 ## Installing
 
 1. In Burp, open **Extensions > Installed** and click **Add**.
-2. Leave **Extension type** as **Java** and select `build/libs/BareMinimum-1.0.1.jar`.
+2. Leave **Extension type** as **Java** and select `build/libs/BareMinimum-1.0.2.jar`.
 
 Requires Burp Suite 2023.12 or later.
 

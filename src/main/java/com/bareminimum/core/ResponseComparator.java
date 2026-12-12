@@ -48,12 +48,12 @@ public final class ResponseComparator {
      */
     public ResponseComparator(List<HttpResponse> samples, MinimizationConfig config) {
         HttpResponse baseline = samples.get(0);
-        String body = bodyText(baseline);
         this.baselineStatusCode = baseline.statusCode();
-        this.baselineBodyLength = bodyLength(baseline, body);
-        this.baselineJsonKeys = JsonBodyHelper.topLevelKeys(body);
+        this.baselineBodyLength = bodyLength(baseline);
         this.config = config;
         this.analysis = config.getResponseMatching() == ResponseMatching.BURP_ANALYSIS;
+        this.baselineJsonKeys = !analysis && config.isCheckJsonStructure()
+                ? JsonBodyHelper.objectKeys(bodyText(baseline)) : null;
 
         if (analysis) {
             Map<AttributeType, Integer> stable = attributeValues(baseline, AttributeType.values());
@@ -82,8 +82,8 @@ public final class ResponseComparator {
         }
 
         // Top-level JSON structure (if the baseline was a JSON object)
-        if (config.isCheckJsonStructure() && !baselineJsonKeys.isEmpty()
-                && !baselineJsonKeys.equals(JsonBodyHelper.topLevelKeys(bodyText(candidate)))) {
+        if (config.isCheckJsonStructure() && baselineJsonKeys != null
+                && !baselineJsonKeys.equals(JsonBodyHelper.objectKeys(bodyText(candidate)))) {
             return false;
         }
 
@@ -134,7 +134,7 @@ public final class ResponseComparator {
     }
 
     /** Status code and substring rules, which apply in both modes. */
-    private boolean passesBasicRules(HttpResponse candidate) {
+    boolean passesBasicRules(HttpResponse candidate) {
         if (candidate == null) {
             return false;
         }
@@ -177,11 +177,6 @@ public final class ResponseComparator {
             }
         }
         return values;
-    }
-
-    private static int bodyLength(HttpResponse response, String bodyText) {
-        ByteArray body = response.body();
-        return body != null ? body.length() : bodyText.length();
     }
 
     private static String bodyText(HttpResponse response) {
