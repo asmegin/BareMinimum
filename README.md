@@ -1,8 +1,8 @@
-# BareMinimum
+# BareMinimum – HTTP Request Minimizer
 
 > *Does the absolute minimum required for the request to still work.*
 
-BareMinimum is a Burp Suite extension that works out which **cookies**, **headers** and **parameters** a request actually needs. It replays the request with parts removed, compares each response with the original, and gives you the smallest request that still behaves the same — ready for a clean screenshot, a proof of concept, or a report.
+**BareMinimum – HTTP Request Minimizer** is a Burp Suite extension that works out which **cookies**, **headers** and **parameters** a request actually needs. It replays the request with parts removed, compares each response with the original, and gives you the smallest request that still behaves the same — ready for a clean screenshot, a proof of concept, or a report.
 
 It works in both Burp Suite Professional and Burp Suite Community Edition.
 
@@ -43,7 +43,7 @@ All requests are sent through Burp's own HTTP stack, so your upstream proxy, TLS
 
 ### From the context menu
 
-Right-click a request anywhere in Burp (Proxy history, Repeater, Site map, …) and choose **Extensions > BareMinimum**:
+Right-click a request anywhere in Burp (Proxy history, Repeater, Site map, …) and choose **Extensions > BareMinimum – HTTP Request Minimizer**:
 
 | Menu item | What it does |
 |---|---|
@@ -141,12 +141,12 @@ Requires JDK 17 or newer. The Gradle wrapper is included.
 ./gradlew clean test jar
 ```
 
-On Windows use `gradlew.bat`. The extension is written to `build/libs/BareMinimum-1.0.2.jar`. It has no dependencies beyond the Montoya API, which Burp provides.
+On Windows use `gradlew.bat`. The extension is written to `build/libs/BareMinimum-1.0.3.jar`. It has no dependencies beyond the Montoya API, which Burp provides.
 
 ## Installing
 
 1. In Burp, open **Extensions > Installed** and click **Add**.
-2. Leave **Extension type** as **Java** and select `build/libs/BareMinimum-1.0.2.jar`.
+2. Leave **Extension type** as **Java** and select `build/libs/BareMinimum-1.0.3.jar`.
 
 Requires Burp Suite 2023.12 or later.
 

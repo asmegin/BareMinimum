@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "com.bareminimum"
-version = "1.0.2"
+version = "1.0.3"
 
 repositories {
     mavenCentral()
@@ -38,7 +38,7 @@ tasks.jar {
     archiveVersion.set(project.version.toString())
     manifest {
         attributes(
-            "Implementation-Title" to "BareMinimum",
+            "Implementation-Title" to "BareMinimum – HTTP Request Minimizer",
             "Implementation-Version" to project.version
         )
     }

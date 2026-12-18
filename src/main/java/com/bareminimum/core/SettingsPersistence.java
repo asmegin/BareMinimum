@@ -3,6 +3,8 @@ package com.bareminimum.core;
 import burp.api.montoya.persistence.Preferences;
 import com.bareminimum.model.MinimizationConfig;
 
+import javax.swing.Timer;
+
 /**
  * Loads and saves {@link MinimizationConfig} in Burp's user-level extension preferences so the
  * baseline rules survive restarts. Only the user's own settings are stored, never HTTP data.
@@ -102,5 +104,80 @@ public final class SettingsPersistence {
         prefs.setInteger(REQUEST_DELAY, config.getRequestDelayMs());
         prefs.setInteger(PARALLELISM, config.getParallelism());
         prefs.setString(RESPONSE_MATCHING, config.getResponseMatching().name());
+    }
+
+    /**
+     * Debounces {@link #save(Preferences, MinimizationConfig)} using a single-shot Swing
+     * {@link Timer} so rapid UI changes (such as typing in settings text fields or stepping a
+     * spinner) update in-memory {@link MinimizationConfig} immediately while coalescing writes
+     * to Burp's preferences store into one save after input pauses.
+     */
+    public static final class DebouncedSaver {
+        public static final int DEFAULT_DELAY_MS = 400;
+
+        private final Object lock = new Object();
+        private final Preferences prefs;
+        private final MinimizationConfig config;
+        private final Timer timer;
+        private boolean pending = false;
+        private boolean stopped = false;
+
+        public DebouncedSaver(Preferences prefs, MinimizationConfig config) {
+            this(prefs, config, DEFAULT_DELAY_MS);
+        }
+
+        public DebouncedSaver(Preferences prefs, MinimizationConfig config, int delayMs) {
+            this.prefs = prefs;
+            this.config = config;
+            this.timer = new Timer(Math.max(1, delayMs), e -> flushIfPending());
+            this.timer.setRepeats(false);
+        }
+
+        /** Cancels any pending save and restarts the debounce timer. */
+        public void scheduleSave() {
+            synchronized (lock) {
+                if (stopped) {
+                    return;
+                }
+                pending = true;
+                timer.restart();
+            }
+        }
+
+        /** Stops the timer and immediately flushes any pending save (for extension unload). */
+        public void flushAndStop() {
+            boolean shouldSave;
+            synchronized (lock) {
+                stopped = true;
+                timer.stop();
+                shouldSave = pending;
+                pending = false;
+            }
+            if (shouldSave) {
+                saveQuietly();
+            }
+        }
+
+        private void flushIfPending() {
+            boolean shouldSave;
+            synchronized (lock) {
+                if (stopped || !pending) {
+                    return;
+                }
+                pending = false;
+                shouldSave = true;
+            }
+            if (shouldSave) {
+                saveQuietly();
+            }
+        }
+
+        private void saveQuietly() {
+            try {
+                save(prefs, config);
+            } catch (RuntimeException ignored) {
+                // Persisting settings is best-effort and must never break the UI.
+            }
+        }
     }
 }

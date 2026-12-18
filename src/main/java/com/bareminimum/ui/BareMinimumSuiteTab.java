@@ -54,7 +54,7 @@ import java.util.function.Consumer;
  */
 public final class BareMinimumSuiteTab extends JPanel implements ProgressListener {
     private static final String IDLE_STATUS =
-            "Idle — right-click any request and choose Extensions > BareMinimum > Find required ...";
+            "Idle — right-click any request and choose Extensions > BareMinimum – HTTP Request Minimizer > Find required ...";
 
     private final MontoyaApi api;
     private final MinimizationConfig config;
@@ -380,6 +380,8 @@ public final class BareMinimumSuiteTab extends JPanel implements ProgressListene
         return outer;
     }
 
+    // Updates the in-memory config immediately on every keystroke; writing to Burp's
+    // preferences store is debounced via SettingsPersistence.DebouncedSaver (400 ms Swing Timer).
     private static void onTextChange(JTextField field, Consumer<String> setter) {
         field.getDocument().addDocumentListener(new DocumentListener() {
             @Override

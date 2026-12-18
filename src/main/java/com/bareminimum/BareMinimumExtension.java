@@ -16,23 +16,26 @@ import com.bareminimum.ui.BareMinimumSuiteTab;
  * "Does the absolute minimum required for the request to still work."
  */
 public final class BareMinimumExtension implements BurpExtension {
-    static final String NAME = "BareMinimum";
+    public static final String EXTENSION_NAME = "BareMinimum – HTTP Request Minimizer";
+    static final String TAB_NAME = "BareMinimum";
 
     @Override
     public void initialize(MontoyaApi api) {
-        api.extension().setName(NAME);
+        api.extension().setName(EXTENSION_NAME);
 
         MinimizationConfig config = new MinimizationConfig();
         Preferences preferences = api.persistence().preferences();
         SettingsPersistence.load(preferences, config);
-        config.setChangeListener(() -> SettingsPersistence.save(preferences, config));
+        SettingsPersistence.DebouncedSaver settingsSaver =
+                new SettingsPersistence.DebouncedSaver(preferences, config);
+        config.setChangeListener(settingsSaver::scheduleSave);
 
         ProfileStore profileStore = new ProfileStore();
         MinimizationJobManager jobManager = new MinimizationJobManager(api, config, profileStore);
 
         BareMinimumSuiteTab suiteTab = new BareMinimumSuiteTab(api, config, profileStore, jobManager);
         api.userInterface().applyThemeToComponent(suiteTab);
-        api.userInterface().registerSuiteTab(NAME, suiteTab);
+        api.userInterface().registerSuiteTab(TAB_NAME, suiteTab);
 
         api.userInterface().registerContextMenuItemsProvider(
                 new BareMinimumContextMenuProvider(api, config, profileStore, jobManager));
@@ -40,16 +43,17 @@ public final class BareMinimumExtension implements BurpExtension {
         api.userInterface().registerHttpRequestEditorProvider(
                 new BareMinimumRepeaterTabProvider(api, config, profileStore, jobManager));
 
-        // Burp removes the registrations above itself; this stops the worker thread and any
-        // in-flight job, and drops everything the extension was holding on to.
+        // Burp removes the registrations above itself; this flushes any debounced settings save,
+        // stops the worker thread and any in-flight job, and drops everything held in memory.
         api.extension().registerUnloadingHandler(() -> {
             config.setChangeListener(null);
+            settingsSaver.flushAndStop();
             jobManager.shutdown();
             profileStore.shutdown();
-            api.logging().logToOutput("BareMinimum unloaded.");
+            api.logging().logToOutput(EXTENSION_NAME + " unloaded.");
         });
 
-        api.logging().logToOutput("BareMinimum loaded. Right-click a request and choose"
-                + " Extensions > BareMinimum to find what it actually needs.");
+        api.logging().logToOutput(EXTENSION_NAME + " loaded. Right-click a request and choose"
+                + " Extensions > " + EXTENSION_NAME + " to find what it actually needs.");
     }
 }
